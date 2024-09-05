@@ -1,0 +1,2 @@
+torchmeta==1.8.0
+tqdm==4.66.1
