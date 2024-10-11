@@ -391,7 +391,7 @@ class ModelAgnosticMetaLearning(object):
         parameters and update them.'''
     def generate_adversarial_examples(self, inputs, targets, perturbation_radius, adversarial_lr, num_steps, device):
         # Initialization of perturbations with small random noise
-        attacks = torch.empty_like(inputs, device=device)
+        attacks = torch.zeros_like(inputs, device=device)
         attacks.requires_grad = True
         # print("Attacks before", attacks)
         for _ in range(num_steps):
