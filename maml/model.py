@@ -7,7 +7,7 @@ from torchmeta.modules import (MetaModule, MetaConv2d, MetaBatchNorm2d,
 
 def conv_block(in_channels, out_channels, **kwargs):
     return MetaSequential(OrderedDict([
-        ('conv', MetaConv2d(in_channels, out_channels, **kwargs)),
+        ('conv', nn.Conv2d(in_channels, out_channels, **kwargs)),
         ('norm', nn.BatchNorm2d(out_channels, momentum=1.,
             track_running_stats=False)),
         ('relu', nn.ReLU()),
@@ -108,11 +108,12 @@ def ModelConvOmniglot(out_features, hidden_size=64):
 
 def ModelConvMiniImagenet(out_features, hidden_size=64):
     return MetaConvModel(3, out_features, hidden_size=hidden_size,
-                         feature_size=5 * 5 * hidden_size)
+                         feature_size=hidden_size)
+                         #feature_size=5 * 5 * hidden_size)
 
 def ModelConvCIFARFS(out_features, hidden_size=64):
     return MetaConvModel(3, out_features, hidden_size=hidden_size,
-                         feature_size=4 * hidden_size)
+                         feature_size= hidden_size)
 
 def ModelMLPSinusoid(hidden_sizes=[40, 40]):
     return MetaMLPModel(1, 1, hidden_sizes)

@@ -77,6 +77,16 @@ class ModelAgnosticMetaLearning(object):
                  num_adaptation_steps=1, scheduler=None,
                  beta1=0.9, beta2=0.99, isMomentum=True, beta=0.001,
                  loss_function=F.cross_entropy, device=None):
+        param_size = 0
+        for param in model.parameters():
+            param_size += param.nelement() * param.element_size()
+        buffer_size = 0
+        for buffer in model.buffers():
+            buffer_size += buffer.nelement() * buffer.element_size()
+
+        total_size_mb = (param_size + buffer_size) / (1024**2)
+        print(f"Model size: {total_size_mb:.2f} MB")
+
 
         self.model = model.to(device=device)
         self.optimizer = optimizer
@@ -151,7 +161,7 @@ class ModelAgnosticMetaLearning(object):
         # _, test_targets = batch['test']
         train_inputs, train_targets = batch
         num_tasks = len(train_targets)
-        is_classification_task = (not train_targets.dtype.is_floating_point)
+        is_classification_task = True#(not train_targets.dtype.is_floating_point)
         results = {
             'num_tasks': num_tasks,
             'inner_losses': np.zeros((self.num_adaptation_steps,
@@ -171,8 +181,10 @@ class ModelAgnosticMetaLearning(object):
         lreg_scale = 0.01
 
         for task_id, (train_inputs, train_targets) in enumerate(zip(*batch)):
-            train_inputs = train_inputs.unsqueeze(0)
-            train_targets = train_targets.unsqueeze(0)
+            #print("Size of train inputs: ", train_inputs.shape)
+            #print("Size of train targets: ", train_targets.shape)
+            # train_inputs = train_inputs.unsqueeze(0)
+            # train_targets = train_targets.unsqueeze(0)
             # Generate adversarial examples within the task using the current parameters
             adversarial_inputs = self.generate_adversarial_examples(
                 train_inputs, train_targets, perturbation_radius, adversarial_lr, adversarial_steps, self.device
@@ -191,6 +203,10 @@ class ModelAgnosticMetaLearning(object):
 
             # Compute loss with respect to adversarial examples
             test_logits = self.model(adversarial_inputs, params=params)
+            #train_targets = self.remap_targets(train_targets)
+            train_targets = train_targets.T 
+            if(len(train_targets.shape) != 1):
+                train_targets = train_targets.argmax(dim=1)
             outer_loss = self.loss_function(test_logits, train_targets)
             
             # Regularize based on the perturbation radius
@@ -208,6 +224,13 @@ class ModelAgnosticMetaLearning(object):
         results['mean_outer_loss'] = mean_outer_loss.item()
 
         return mean_outer_loss, results
+    
+    def remap_targets(self, targets):
+        unique = torch.unique(targets)
+        mapping = {int(k): i for i, k in enumerate(unique)}
+        tmp = torch.tensor([mapping[int(t)] for t in targets], dtype=torch.long)
+        tmp = tmp.to(self.device)
+        return tmp
 
 
     def get_outer_loss_first(self, batch, perturbation_radius, adversarial_lr, adversarial_steps):
@@ -218,6 +241,12 @@ class ModelAgnosticMetaLearning(object):
         # _, test_targets = batch['test']\
         train_inputs, train_targets = batch['train']
         test_inputs, test_targets = batch['test']
+
+        #print("maml_sharp: ", len(train_targets))
+
+        # train_targets = self.remap_targets(train_targets)
+        # test_targets = self.remap_targets(test_targets)
+
         num_tasks = len(train_targets)
         # print("Batch")
         # test_targets = batch[1]
@@ -226,7 +255,7 @@ class ModelAgnosticMetaLearning(object):
         # num_tasks = len(test_targets) 
 
         # print("Batch length: ", len(batch))
-        is_classification_task = (not train_targets.dtype.is_floating_point)
+        is_classification_task = True #(not train_targets.dtype.is_floating_point)
         results = {
             'num_tasks': num_tasks,
             'inner_losses': np.zeros((self.num_adaptation_steps,
@@ -250,7 +279,7 @@ class ModelAgnosticMetaLearning(object):
 
             # print("\n\naa: ", self.m)
             # # print("\n\nbb: ", train_inputs.size())
-            # # print("\n\ncc: ", train_targets.size())
+            print("Batch size: ", train_targets.size())
             # print("\n\ndd: ", test_inputs.size())
             # print("\n\nee: ", test_targets.size())
 
@@ -276,11 +305,17 @@ class ModelAgnosticMetaLearning(object):
             #         test_logits, test_targets)
 
             # Generate adversarial examples within the task using the current parameters
+            # Right before line 309 where the error occurs
+            
 
-            train_targets = train_targets.unsqueeze(0)
-            train_inputs = train_inputs.unsqueeze(0)
-            test_targets = test_targets.unsqueeze(0)
-            test_inputs = test_inputs.unsqueeze(0)
+            # train_targets = train_targets.unsqueeze(0)
+            # train_inputs = train_inputs.unsqueeze(0)
+            # test_targets = test_targets.unsqueeze(0)
+            # test_inputs = test_inputs.unsqueeze(0)
+
+            # if adversarial_inputs.dim() == 5:
+            #     adversarial_inputs = adversarial_inputs.view(-1, *adversarial_inputs.shape[2:])
+
             adversarial_inputs = self.generate_adversarial_examples(
                 test_inputs, test_targets, perturbation_radius, adversarial_lr, adversarial_steps, self.device
             )
@@ -299,9 +334,15 @@ class ModelAgnosticMetaLearning(object):
             # Compute loss with respect to adversarial examples
             test_logits = self.model(adversarial_inputs, params=params)
             # print("Adversarial: ", adversarial_inputs)
-            # print("Logits: ", test_logits.shape)
-            # print("Train: ", train_targets.shape)
+            # print("Logits: ", test_logits)
+            # print("Train: ", train_targets)
             # print("Test :", test_targets.shape)
+
+            # train_targets = self.remap_targets(train_targets)
+            # test_targets = self.remap_targets(test_targets)
+            test_targets = test_targets.T 
+            if(len(test_targets.shape) != 1):
+                test_targets = test_targets.argmax(dim=1)
             outer_loss = self.loss_function(test_logits, test_targets)
             
             # Regularize based on the perturbation radius
@@ -337,9 +378,14 @@ class ModelAgnosticMetaLearning(object):
 
         # Structure to store the results of adaptation steps
         results = {'inner_losses': np.zeros((num_adaptation_steps,), dtype=np.float32)}
+        targets = targets.T 
+        #print(targets.size)
+        if(len(targets.shape) != 1):
+            targets = targets.argmax(dim=1)
 
         for step in range(num_adaptation_steps):
             logits = self.model(inputs, params=params)
+            #targets = self.remap_targets(targets)
             inner_loss = self.loss_function(logits, targets)
             results['inner_losses'][step] = inner_loss.item()
 
@@ -393,23 +439,56 @@ class ModelAgnosticMetaLearning(object):
         # Initialization of perturbations with small random noise
         attacks = torch.zeros_like(inputs, device=device)
         attacks.requires_grad = True
+        batch_size = inputs.shape[0]
+
+        targets = targets.squeeze(0)
+
+        #print(type(targets))
+        #print(targets.shape)     
+
+        if(len(targets.shape) != 1):
+
+            # Step 2: Transpose to match [100, 5]
+            targets = targets.permute(1, 0)  # [100, 5]
+
+            # Step 3: Convert one-hot to class indices
+            targets = targets.argmax(dim=1) # [100]
+
+            # Step 4: Ensure long type
+            targets = targets.long()
         # print("Attacks before", attacks)
         for _ in range(num_steps):
             adversarial_inputs = inputs + attacks
             # adversarial_inputs = self.normalize(adversarial_inputs)
+            # print(f"Shape of adversarial_inputs: {adversarial_inputs.shape}")
+            # print(f"Dtype of adversarial_inputs: {adversarial_inputs.dtype}")
+        
+            
             outputs = self.model(adversarial_inputs)
             # print(outputs)
             # print(targets)
             # targets = self.normalize(targets)
+            #targets = self.remap_targets(targets)
+            
             loss = self.loss_function(outputs, targets)
             loss.backward()
 
             with torch.no_grad():
                 if attacks.grad is not None: 
+                    # Update
+                    # Use full gradient (no sign), and average across batch
+                    grad = attacks.grad  # Shape: (B, C, H, W)
+                    grad_mean = grad.mean(dim=0, keepdim=True)  # Broadcastable back to full shape
+
+                    # Update attacks using averaged gradient
+                    attacks += adversarial_lr * grad_mean
+                    
+                    
+                    #Previous
                     # Adjust perturbation based on gradient sign - core of adversarial example generation
-                    attacks += adversarial_lr * attacks.grad.sign()
-                    # Ensuring perturbations stay within the specified radius
-                    attacks = torch.clamp(attacks, -perturbation_radius, perturbation_radius)
+                    # attacks += adversarial_lr * attacks.grad.sign()
+                    # # Ensuring perturbations stay within the specified radius
+                    # attacks = torch.clamp(attacks, -perturbation_radius, perturbation_radius)
                 
                 attacks.grad = None  # Reset gradients for next iteration
             # print("Attacks after: ", attacks)
@@ -437,7 +516,6 @@ class ModelAgnosticMetaLearning(object):
         num_batches = 0
         self.model.train()
         while num_batches < max_batches:
-            # print(dataloader)
             for batch_train, batch_test in zip(dataloader['train'], dataloader['test']):
                 if num_batches >= max_batches:
                     break
@@ -455,6 +533,13 @@ class ModelAgnosticMetaLearning(object):
                 }
                 outer_loss, results = self.get_outer_loss_first(batches, perturbation_radius, 
                                                             adversarial_lr, adversarial_steps)
+                # --- Diagnostic prints ---
+                # print("Batch train labels:", batch_train[1][:10])
+                # print("Batch test labels:", batch_test[1][:10])
+                # if 'accuracies_after' in results:
+                #     print("Batch accuracy:", np.mean(results['accuracies_after']))
+                # print("Batch loss:", outer_loss.item())
+                # ------------------------
 
                 outer_loss.backward()
                 self.optimizer.first_step(zero_grad=True)
@@ -498,7 +583,7 @@ class ModelAgnosticMetaLearning(object):
                     break
 
                 batch = tensors_to_device(batch, device=self.device)
-                _, results = self.get_outer_loss_first(batch, perturbation_radius, adversarial_lr, adversarial_steps)
+                _, results = self.get_outer_loss(batch, perturbation_radius, adversarial_lr, adversarial_steps)
                 yield results
 
                 num_batches += 1

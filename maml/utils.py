@@ -29,6 +29,8 @@ def tensors_to_device(tensors, device=torch.device('cpu')):
     elif isinstance(tensors, (dict, OrderedDict)):
         return type(tensors)([(name, tensors_to_device(tensor, device=device))
             for (name, tensor) in tensors.items()])
+    elif isinstance(tensors, (int, float, str, type(None))):
+        return tensors  # Don't move these to device
     else:
         raise NotImplementedError()
 

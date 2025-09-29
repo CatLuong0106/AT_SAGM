@@ -127,6 +127,8 @@ class MiniImagenetClassDataset(ClassDataset):
         if not self._check_integrity():
             raise RuntimeError('MiniImagenet integrity check failed')
         self._num_classes = len(self.labels)
+        self.class_to_idx = {name: idx for idx, name in enumerate(self.labels)}
+        
 
     def __getitem__(self, index):
         class_name = self.labels[index % self.num_classes]
@@ -134,7 +136,9 @@ class MiniImagenetClassDataset(ClassDataset):
         transform = self.get_transform(index, self.transform)
         target_transform = self.get_target_transform(index)
 
-        return MiniImagenetDataset(index, data, class_name,
+        class_idx = self.class_to_idx[class_name]
+
+        return MiniImagenetDataset(index, data, class_idx,
             transform=transform, target_transform=target_transform)
 
     @property
@@ -205,19 +209,21 @@ class MiniImagenetClassDataset(ClassDataset):
 
 
 class MiniImagenetDataset(Dataset):
-    def __init__(self, index, data, class_name,
+    def __init__(self, index, data, class_idx,
                  transform=None, target_transform=None):
         super(MiniImagenetDataset, self).__init__(index, transform=transform,
                                                   target_transform=target_transform)
         self.data = data
-        self.class_name = class_name
+        #self.class_name = class_name
+        self.class_idx = class_idx
 
     def __len__(self):
         return self.data.shape[0]
 
     def __getitem__(self, index):
         image = Image.fromarray(self.data[index])
-        target = self.class_name
+        #target = self.class_name
+        target = self.class_idx
 
         if self.transform is not None:
             image = self.transform(image)
@@ -320,6 +326,7 @@ class Omniglot(CombinationMetaDataset):
             download=download)
         super(Omniglot, self).__init__(dataset, num_classes_per_task,
             target_transform=target_transform, dataset_transform=dataset_transform)
+    
 
 
 class OmniglotClassDataset(ClassDataset):
@@ -363,6 +370,10 @@ class OmniglotClassDataset(ClassDataset):
         if not self._check_integrity():
             raise RuntimeError('Omniglot integrity check failed')
         self._num_classes = len(self.labels)
+        self.class_to_idx = {
+            '/'.join(label): i
+            for i, label in enumerate(sorted(self.labels))
+        }
 
     def __getitem__(self, index):
         character_name = '/'.join(self.labels[index % self.num_classes])
@@ -370,7 +381,7 @@ class OmniglotClassDataset(ClassDataset):
         transform = self.get_transform(index, self.transform)
         target_transform = self.get_target_transform(index)
 
-        return OmniglotDataset(index, data, character_name,
+        return OmniglotDataset(index, data, character_name, class_to_idx=self.class_to_idx,
             transform=transform, target_transform=target_transform)
 
     @property
@@ -460,12 +471,13 @@ class OmniglotClassDataset(ClassDataset):
 
 
 class OmniglotDataset(Dataset):
-    def __init__(self, index, data, character_name,
+    def __init__(self, index, data, character_name, class_to_idx,
                  transform=None, target_transform=None):
         super(OmniglotDataset, self).__init__(index, transform=transform,
                                               target_transform=target_transform)
         self.data = data
         self.character_name = character_name
+        self.class_to_idx = class_to_idx 
 
     def __len__(self):
         return len(self.data)
@@ -473,6 +485,7 @@ class OmniglotDataset(Dataset):
     def __getitem__(self, index):
         image = Image.fromarray(self.data[index])
         target = self.character_name
+        target = self.class_to_idx[self.character_name]
 
         if self.transform is not None:
             image = self.transform(image)
