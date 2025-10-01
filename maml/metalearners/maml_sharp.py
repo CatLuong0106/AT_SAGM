@@ -346,9 +346,9 @@ class ModelAgnosticMetaLearning(object):
             outer_loss = self.loss_function(test_logits, test_targets)
             
             # Regularize based on the perturbation radius
-            regularization_term = self.compute_regularization(adversarial_inputs, train_inputs, perturbation_radius)
-            total_loss = outer_loss + lreg_scale * regularization_term
-            
+            #regularization_term = self.compute_regularization(adversarial_inputs, train_inputs, perturbation_radius)
+            #total_loss = outer_loss + lreg_scale * regularization_term
+            total_loss = outer_loss
             results['outer_losses'][task_id] = total_loss.item()
             mean_outer_loss += total_loss
 
@@ -472,16 +472,42 @@ class ModelAgnosticMetaLearning(object):
             
             loss = self.loss_function(outputs, targets)
             loss.backward()
+            
 
             with torch.no_grad():
                 if attacks.grad is not None: 
                     # Update
                     # Use full gradient (no sign), and average across batch
                     grad = attacks.grad  # Shape: (B, C, H, W)
-                    grad_mean = grad.mean(dim=0, keepdim=True)  # Broadcastable back to full shape
+                    
+                    ##############################
+                    # WIP
+                    #attacks = attacks.detach().clone().requires_grad_(True) 
+                    # 0.0011 for now but should be hyperparameter lambda
+                    relaxation_term = 0.001 * (attacks.norm(p = 2) - perturbation_radius)
+                    J = loss - relaxation_term
+                    # if attacks.grad is not None:
+                    #     attacks.grad.zero_()
 
-                    # Update attacks using averaged gradient
-                    attacks += adversarial_lr * grad_mean
+                    #J.backward()
+                    grad_r = attacks.grad.detach().clone()  # shape (1, d)
+
+                    # update: r <- r + (gamma / b) * sum_j grad_j  ; using mean loss we use r += gamma * grad
+                    # Because loss_fn should be reduction='mean', grad is already averaged over batch.
+                    gamma = 0.001  # This should be a hyperparameter
+                    attacks = (attacks + gamma * grad_r).detach().requires_grad_(True)
+
+
+
+                    ##############################
+                    
+                    
+                    
+                    
+                    # Attempted Fix
+                    # grad_mean = grad.mean(dim=0, keepdim=True)  # Broadcastable back to full shape
+                    # # Update attacks using averaged gradient
+                    # attacks += adversarial_lr * grad_mean
                     
                     
                     #Previous
