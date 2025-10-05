@@ -276,10 +276,11 @@ class ModelAgnosticMetaLearning(object):
         for task_id, (train_inputs, train_targets, test_inputs, test_targets) in enumerate(zip(*batch['train'], *batch['test'])):
             # test_inputs = test_inputs[0:self.m]
             # test_targets = test_targets[0:self.m]
+            #print("Task: ", task_id)
 
             # print("\n\naa: ", self.m)
             # # print("\n\nbb: ", train_inputs.size())
-            print("Batch size: ", train_targets.size())
+            #print("Batch size: ", train_targets.size())
             # print("\n\ndd: ", test_inputs.size())
             # print("\n\nee: ", test_targets.size())
 
@@ -491,6 +492,7 @@ class ModelAgnosticMetaLearning(object):
 
                     #J.backward()
                     grad_r = attacks.grad.detach().clone()  # shape (1, d)
+                    #grad_r = torch.autograd.grad(J, attacks)
 
                     # update: r <- r + (gamma / b) * sum_j grad_j  ; using mean loss we use r += gamma * grad
                     # Because loss_fn should be reduction='mean', grad is already averaged over batch.
@@ -520,6 +522,287 @@ class ModelAgnosticMetaLearning(object):
             # print("Attacks after: ", attacks)
         return inputs + attacks
     
+    
+    def relax_term(self, attack, epsilon = 0.05, p=2):
+        return (attack.norm(p = p) - epsilon)
+    
+    def loss_function_gm(self, params, input, attack, targets, delta_hyper = 0.001):
+        adversarial_input = input+attack
+        logits = self.model(adversarial_input, params=params)
+        loss = self.loss_function(logits, targets, reduction = "none")
+        tmp_loss = self.loss_function(logits, targets)
+
+        
+        # for i in range(len(loss)):
+        #     tmp_grads = torch.autograd.grad(loss[i], params.values(), create_graph=True)[0]
+        
+        grads = torch.autograd.grad(tmp_loss, params.values(), create_graph=True)
+        updated_params = OrderedDict()
+        #updated_params['classifier.weight'] = params['classifier.weight'] - delta_hyper * grads
+        #updated_params['classifier.bias'] = params['classifier.bias'] 
+        for (name, param), grad in zip(params.items(), grads):
+                updated_params[name] = param - delta_hyper * grad
+
+        #tmp_params = params - delta_hyper*loss.grad 
+
+        logits_p = self.model(adversarial_input, params=updated_params)
+        loss_p = self.loss_function(logits_p, targets, reduction = "none")
+               
+        return loss + loss_p
+
+    def objective_gm(self, params, input, attack, targets, relax_hyper = 0.001):
+        adversarial_input = input+attack
+        logits = self.model(adversarial_input, params=params)
+        loss = self.loss_function_gm(params, input, attack, targets)
+
+        
+        return loss - relax_hyper*self.relax_term(attack)
+    
+    def objective(self, params, input, attack, targets, relax_hyper = 0.001):
+        adversarial_input = input+attack
+        logits = self.model(adversarial_input, params=params)
+        loss = self.loss_function(logits, targets, reduction = "none")
+        return loss - relax_hyper*self.relax_term(attack)
+
+    def update_parameters_gm(self, params, hyper_gamma, input, attack, targets, relax_hyper = 0.001):
+        batch_size = input.shape[0]
+        tmp = self.objective_gm(params, input, attack, targets, relax_hyper)
+
+        grad_sum_0 = torch.zeros_like(params['classifier.weight'], device=input.device, requires_grad=True)
+        grad_sum_1 = torch.zeros_like(params['classifier.bias'], device=input.device, requires_grad=True)
+        for i in range(len(tmp)):
+            tmp_l = tmp[i]
+            tmp_grad = torch.autograd.grad(tmp_l, params.values(), create_graph=True)
+            grad_sum_0 = grad_sum_0 + tmp_grad[0]#.detach()
+            grad_sum_1 = grad_sum_1 + tmp_grad[1]
+
+        grad_sum_0 = (1/batch_size)*grad_sum_0
+        grad_sum_1 = (1/batch_size)*grad_sum_1
+
+        g_t = [grad_sum_0, grad_sum_1]
+        
+        
+        # grads = torch.autograd.grad(tmp, params.values(), create_graph=True)
+        # g_t = grads.mean(dim = 0)
+
+        updated_params = OrderedDict()
+
+        for (name, param), grad in zip(params.items(), g_t):
+            updated_params[name] = param - hyper_gamma * grad
+
+        #updated_params = params - hyper_gamma * g_t
+        return updated_params
+    def generate_adversarial_examples1(self, inputs, targets, perturbation_radius, adversarial_lr, num_steps, device):
+        # Initialization of perturbations with small random noise
+        attacks = torch.zeros_like(inputs, device=device, requires_grad=True)
+        targets = targets.squeeze(0)
+
+        batch_size = inputs.shape[0]
+        
+        for _ in range(num_steps):
+            params = None
+            tmp = self.objective(params, inputs, attacks, targets, relax_hyper = 0.001)
+            
+            # Previous
+            # adversarial_inputs = inputs + attacks    
+            # outputs = self.model(adversarial_inputs)        
+            # loss = self.loss_function(outputs, targets)
+            # loss.backward()
+            grad_sum = torch.zeros_like(attacks, device=device, requires_grad=True)
+            for i in range(len(tmp)):
+                tmp_l = tmp[i]
+                tmp_grad = torch.autograd.grad(tmp_l, attacks, retain_graph=True)[0]
+                grad_sum = grad_sum + tmp_grad#.detach()
+
+            grad_sum = (adversarial_lr/batch_size)*grad_sum
+            attacks = attacks + tmp_grad.detach()
+
+
+
+
+            # with torch.no_grad():
+                
+            #     for i in range(len(tmp)):
+            #         tmp_l = tmp[i]
+            #         tmp_grad += torch.autograd.grad(tmp_l, attacks)
+
+                
+                
+                
+            #     #if attacks.grad is not None: 
+            #     tmp_grad = torch.autograd.grad(tmp, attacks, create_graph=True)
+            #     # Flatten all gradients and concatenate
+            #     flat_grads = torch.cat([g.reshape(-1) for g in tmp_grad])
+            #     grad_mean = flat_grads.mean()
+                
+            #     attacks += adversarial_lr*grad_mean.detach()
+            #     # Previous
+            #     # Use full gradient (no sign), and average across batch
+            #     # grad = attacks.grad  # Shape: (B, C, H, W)             
+            #     #Previous
+            #     # Adjust perturbation based on gradient sign - core of adversarial example generation
+            #     # attacks += adversarial_lr * attacks.grad.sign()
+            #     # # Ensuring perturbations stay within the specified radius
+            #     # attacks = torch.clamp(attacks, -perturbation_radius, perturbation_radius)
+                
+            #     attacks.grad = None  # Reset gradients for next iteration
+        return attacks
+    
+    def get_inner_loss(self, batch, perturbation_radius, adversarial_lr, adversarial_steps):
+        train_inputs, train_targets = batch['train']
+        test_inputs, test_targets = batch['test']
+
+        num_tasks = len(train_targets)
+        
+        is_classification_task = True #(not train_targets.dtype.is_floating_point)
+        results = {
+            'num_tasks': num_tasks,
+            'inner_losses': np.zeros((self.num_adaptation_steps,
+                                      num_tasks), dtype=np.float32),
+            'outer_losses': np.zeros((num_tasks,), dtype=np.float32),
+            'mean_outer_loss': 0.
+        }
+        if is_classification_task:
+            results.update({
+                'accuracies_before': np.zeros((num_tasks,), dtype=np.float32),
+                'accuracies_after': np.zeros((num_tasks,), dtype=np.float32)
+            })
+
+        mean_outer_loss = torch.tensor(0., device=self.device)
+        lreg_scale = 0.01
+        hyper_gamma = 0.001 #adversarial_lr
+        # This is not accessed original purpose the same as adversarial_steps
+        num_steps = 10
+        params = None
+        if params is None:
+            params = OrderedDict(self.model.meta_named_parameters())
+        # for task_id, (train_inputs, train_targets, test_inputs, test_targets) \
+        #         in enumerate(zip(*batch['train'], *batch['test'])):
+        for task_id, (train_inputs, train_targets, test_inputs, test_targets) in enumerate(zip(*batch['train'], *batch['test'])):
+            #This section stored in generate_adversarial_1
+            # attacks = torch.zeros_like(train_inputs, device=self.device, requires_grad=True)
+
+            # train_targets = train_targets.squeeze(0)
+            # params = list(self.model.parameters())
+
+            # for _ in range(num_steps):
+            #     print("")
+            #     params = None
+            #     tmp = self.objective(params, train_inputs, attacks, train_targets, relax_hyper = 0.001)
+                
+            #     tmp_grad = torch.autograd.grad(tmp, attacks, create_graph=True)
+            #     # Flatten all gradients and concatenate
+            #     flat_grads = torch.cat([g.reshape(-1) for g in tmp_grad])
+            #     grad_mean = flat_grads.mean()
+                
+            #     attacks += hyper_gamma*grad_mean.detach()
+
+            # attacks.grad = None
+            # adversarial_inputs = train_inputs + attacks
+
+            attacks = self.generate_adversarial_examples1(
+                train_inputs, train_targets, perturbation_radius, adversarial_lr, adversarial_steps, self.device
+            )
+            adversarial_inputs = train_inputs + attacks
+            update_params = self.update_parameters_gm(params, hyper_gamma, train_inputs, attacks, train_targets, relax_hyper = 0.001)
+
+            test_logits = self.model(adversarial_inputs, params=update_params)
+            
+            outer_loss = self.loss_function(test_logits, test_targets)
+            total_loss = outer_loss
+            results['outer_losses'][task_id] = total_loss.item()
+            mean_outer_loss += total_loss
+
+            if is_classification_task:
+                results['accuracies_after'][task_id] = compute_accuracy(
+                    test_logits, test_targets)
+            params = update_params
+
+        mean_outer_loss.div_(num_tasks)
+        results['mean_outer_loss'] = mean_outer_loss.item()
+
+
+        return mean_outer_loss, results
+
+    def train1(self, dataloader, max_batches=500, verbose=True, **kwargs):
+        with tqdm(total=max_batches, disable=not verbose, **kwargs) as pbar:
+            for results in self.train_iter1(dataloader, max_batches=max_batches):
+                pbar.update(1)
+                postfix = {'loss': '{0:.4f}'.format(results['mean_outer_loss'])}
+                if 'accuracies_after' in results:
+                    postfix['accuracy'] = '{0:.4f}'.format(
+                        np.mean(results['accuracies_after']))
+                pbar.set_postfix(**postfix)
+
+    def train_iter1(self, dataloader, max_batches=500, perturbation_radius=0.05, 
+               adversarial_lr=0.01, adversarial_steps=10):
+        # TODO: Check if this is correct, training is single-level and not bi-level
+        if self.optimizer is None:
+            raise RuntimeError('Trying to call `train_iter`, while the '
+                'optimizer is `None`. In order to train `{0}`, you must '
+                'specify a Pytorch optimizer as the argument of `{0}` '
+                '(eg. `{0}(model, optimizer=torch.optim.SGD(model.'
+                'parameters(), lr=0.01), ...).'.format(__class__.__name__))
+        num_batches = 0
+        self.model.train()
+        while num_batches < max_batches:
+            for batch_train, batch_test in zip(dataloader['train'], dataloader['test']):
+                if num_batches >= max_batches:
+                    break
+
+                if self.scheduler is not None:
+                    self.scheduler.step(epoch=num_batches)
+
+                self.optimizer.zero_grad()
+
+                batch_train = tensors_to_device(batch_train, device=self.device)
+                batch_test = tensors_to_device(batch_test, device=self.device)
+                batches = {
+                    'train': batch_train,
+                    'test': batch_test
+                }
+                ############################################################
+                # Implementation from "scratch" 10/1/2025
+                inner_loss, results = self.get_inner_loss(batches, perturbation_radius, 
+                                                            adversarial_lr, adversarial_steps)
+                ############################################################
+
+
+
+
+
+
+
+
+
+
+
+                outer_loss, results = self.get_outer_loss_first(batches, perturbation_radius, 
+                                                            adversarial_lr, adversarial_steps)
+                # --- Diagnostic prints ---
+                # print("Batch train labels:", batch_train[1][:10])
+                # print("Batch test labels:", batch_test[1][:10])
+                # if 'accuracies_after' in results:
+                #     print("Batch accuracy:", np.mean(results['accuracies_after']))
+                # print("Batch loss:", outer_loss.item())
+                # ------------------------
+
+                outer_loss.backward()
+                self.optimizer.first_step(zero_grad=True)
+
+                # outer_loss2, results2 = self.get_outer_loss(batch, perturbation_radius, 
+                #                                         adversarial_lr, adversarial_steps)
+                # outer_loss2.backward()
+                # self.optimizer.second_step(zero_grad=True)
+                yield results
+
+                num_batches += 1
+    
+    
+        
+
+
+
     def train(self, dataloader, max_batches=500, verbose=True, **kwargs):
         with tqdm(total=max_batches, disable=not verbose, **kwargs) as pbar:
             for results in self.train_iter(dataloader, max_batches=max_batches):

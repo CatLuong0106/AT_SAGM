@@ -82,10 +82,6 @@ def main():
     logging.info('Saving configuration file in `{0}`'.format(
                 os.path.abspath(os.path.join(folder, 'config.json'))))
     
-    
-
-    
-
     benchmark = get_benchmark_by_name(args.dataset,
                                         args.folder,
                                         args.num_ways,
@@ -93,84 +89,24 @@ def main():
                                         args.num_shots_test,
                                         hidden_size=args.hidden_size)
 
-
-    if True:
-        # meta_train_dataloader = DataLoader(benchmark.meta_train_dataset,
-        #                                 batch_size=args.batch_size,
-        #                                 shuffle=True,
-        #                                 num_workers=args.num_workers,
-        #                                 pin_memory=True)
-        meta_train_dataloader = BatchMetaDataLoader(benchmark.meta_train_dataset,
-                                                    batch_size=args.batch_size,          # meta-batch size (how many tasks per batch)
-                                                    num_workers=args.num_workers,
-                                                    shuffle=True
-                                                    )
-        
-        # meta_val_dataloader = DataLoader(benchmark.meta_val_dataset,
-        #                                 batch_size=args.batch_size,
-        #                                 shuffle=True,
-        #                                 num_workers=args.num_workers,
-        #                                 pin_memory=True)
-        
-        meta_val_dataloader = BatchMetaDataLoader(benchmark.meta_val_dataset,
-                                                    batch_size=args.batch_size,          # meta-batch size (how many tasks per batch)
-                                                    num_workers=args.num_workers,
-                                                    shuffle=True
-                                                    )
-        
-        # meta_test_dataloader = DataLoader(benchmark.meta_test_dataset,
-        #                                 batch_size=args.batch_size,
-        #                                 shuffle=True,
-        #                                 num_workers=args.num_workers,
-        #                                 pin_memory=True)
-        
-        meta_test_dataloader = BatchMetaDataLoader(benchmark.meta_test_dataset,
-                                                    batch_size=args.batch_size,          # meta-batch size (how many tasks per batch)
-                                                    num_workers=args.num_workers,
-                                                    shuffle=True
-                                                    )
-    else:
-        meta_train_dataloader = DataLoader(benchmark.meta_train_dataset,
-                                        batch_size=args.batch_size,
-                                        shuffle=True,
-                                        num_workers=args.num_workers,
-                                        collate_fn=tuple_collate_fn,
-                                        pin_memory=True)
-        
-        meta_val_dataloader = DataLoader(benchmark.meta_val_dataset,
-                                        batch_size=args.batch_size,
-                                        shuffle=True,
-                                        num_workers=args.num_workers,
-                                        collate_fn=tuple_collate_fn,
-                                        pin_memory=True)
-        
-        meta_test_dataloader = DataLoader(benchmark.meta_test_dataset,
-                                        batch_size=args.batch_size,
-                                        shuffle=True,
-                                        num_workers=args.num_workers,
-                                        collate_fn=tuple_collate_fn,
-                                        pin_memory=True)
-
-    # def print_sample_batch(dataloader, name):
-    #     batch = next(iter(dataloader))
-    #     if isinstance(batch, dict):  # torchmeta-style
-    #         x, y = batch['train'][0], batch['train'][1]
-    #     elif isinstance(batch, (list, tuple)):
-    #         x, y = batch[0], batch[1]
-    #     else:
-    #         print(f"{name}: Unknown batch format")
-    #         return
-    #     print(f"{name} targets: {y[:10]}")
-    #     print(f"{name} image hash: {hash(x[:1].cpu().numpy().tobytes())}")
+    meta_train_dataloader = BatchMetaDataLoader(benchmark.meta_train_dataset,
+                                                batch_size=args.batch_size,          # meta-batch size (how many tasks per batch)
+                                                num_workers=args.num_workers,
+                                                shuffle=True
+                                                )
     
-    # print_sample_batch(meta_train_dataloader, "Train")
-    # print_sample_batch(meta_val_dataloader, "Val")
-    # print_sample_batch(meta_test_dataloader, "Test")
+    meta_val_dataloader = BatchMetaDataLoader(benchmark.meta_val_dataset,
+                                                batch_size=args.batch_size,          # meta-batch size (how many tasks per batch)
+                                                num_workers=args.num_workers,
+                                                shuffle=True
+                                                )
     
+    meta_test_dataloader = BatchMetaDataLoader(benchmark.meta_test_dataset,
+                                                batch_size=args.batch_size,          # meta-batch size (how many tasks per batch)
+                                                num_workers=args.num_workers,
+                                                shuffle=True
+                                                )
 
-
-
-    # meta_optimizer = torch.optim.Adam(benchmark.model.parameters(), lr=args.meta_lr)
     base_optimizer = torch.optim.Adam
     meta_optimizer = SAM(benchmark.model.parameters(), base_optimizer, rho=args.alpha,
                         adaptive=args.adap, lr=args.meta_lr)
@@ -199,13 +135,7 @@ def main():
 
 
     best_value = None
-    # print(f"PyTorch version: {torch.__version__}")
-    # print(f"CUDA available: {torch.cuda.is_available()}")
-    # if torch.cuda.is_available():
-    #     print(f"PyTorch CUDA version: {torch.version.cuda}")
-    #     print(f"cuDNN enabled: {torch.backends.cudnn.enabled}")
-    #     print(f"cuDNN version: {torch.backends.cudnn.version()}")
-
+    
     # Training loop
     epoch_desc = 'Epoch {{0: <{0}d}}'.format(1 + int(math.log10(args.num_epochs)))
     for epoch in range(args.num_epochs):
@@ -213,7 +143,7 @@ def main():
             'train': meta_train_dataloader,
             'test': meta_val_dataloader
         }
-        metalearner.train(dataset,
+        metalearner.train1(dataset,
                         max_batches=args.num_batches,
                         verbose=args.verbose,
                         desc='Training',
